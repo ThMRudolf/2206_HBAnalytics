@@ -1,0 +1,9 @@
+/* El tema Read the Docs desactiva el ajuste de línea en las celdas de
+   tabla por defecto (white-space: nowrap) y depende de un scroll
+   horizontal. Las tablas de este manual contienen listas de opciones
+   largas en texto, así que aquí se restaura el ajuste normal de línea
+   para que el contenido se lea completo sin necesidad de desplazarse. */
+.rst-content table.docutils td,
+.rst-content table.docutils th {
+  white-space: normal;
+}

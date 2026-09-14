@@ -1,0 +1,11 @@
+# Salida generada de la documentación Sphinx (se regenera con sphinx-build)
+documentation/sphinx/build/
+
+# Artefactos de Python
+__pycache__/
+*.pyc
+
+# Artefactos de Node (si se usan herramientas auxiliares de prueba)
+node_modules/
+*.zip
+*.mp4
