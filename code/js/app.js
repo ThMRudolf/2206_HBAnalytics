@@ -5,8 +5,9 @@
    ========================================================================== */
 
 // Atajos de teclado para abrir el formulario de cada categoría de evento.
+// 'a' no está aquí: abre el panel de ataque (cadena de balón), no un formulario.
 const SHORTCUTS = {
-  a: 'ataque',
+  o: 'ataque',
   d: 'defensa',
   t: 'portero'
 };
@@ -20,7 +21,21 @@ const FRAME_DURATION_SECONDS = 1 / 25;
 const BOARD_DEFAULT_VIDEO_WIDTH = 640;
 const BOARD_DEFAULT_VIDEO_HEIGHT = 360;
 
-const STORAGE_KEY = 'hb_tagging_session_v2';
+const STORAGE_KEY = 'hb_tagging_session_v3';
+// Versiones anteriores: sus eventos siguen siendo válidos (sin posición) y se migran al restaurar.
+const LEGACY_STORAGE_KEYS = ['hb_tagging_session_v2'];
+
+// Cancha para capturar la posición del balón (modelo xT). Metros; el equipo
+// que ataca lo hace SIEMPRE hacia la derecha (portería en x = 40, y = 10).
+const COURT_LENGTH_M = 40;
+const COURT_WIDTH_M = 20;
+const COURT_SCALE_PX = 20;   // píxeles de canvas por metro
+const COURT_MARGIN_PX = 20;
+const COURT_GOAL_Y0 = 8.5;
+const COURT_GOAL_Y1 = 11.5;
+const COURT_COLOR_LINE = '#9aa4b2';
+const COURT_COLOR_PREVIOUS = '#3d7bff';
+const COURT_COLOR_CURRENT = '#ff8a3d';
 
 const EVENT_TYPE_LABELS = {
   ataque: 'Ataque',
@@ -49,6 +64,41 @@ const ZONA_BLOCAJE_OPTIONS = ['zona central', 'zona lateral derecho', 'zona late
 
 const REACCION_PORTERO_OPTIONS = ['parada', 'desviado', 'gol recibido', 'sin reacción necesaria'];
 
+const SUPERIORIDAD_OPTIONS = ['igualdad', 'superioridad', 'inferioridad', 'portero jugador'];
+
+// Resultado de un lanzamiento. 'bloqueado' = la defensa bloquea el lanzamiento.
+// 'gol anulado' = entra, pero el gol no cuenta; el motivo se elige aparte.
+const RESULTADO_LANZAMIENTO_OPTIONS = ['gol', 'fallo', 'bloqueado', 'gol anulado'];
+const MOTIVO_ANULACION_OPTIONS = ['falta ofensiva', 'falta defensiva', 'pisa el área (Kreis)'];
+
+// Consecuencia de una falta defensiva.
+const SANCION_DEFENSIVA_OPTIONS = ['tiro libre', 'exclusión de 2 min', 'tarjeta amarilla', 'tarjeta roja'];
+
+// Acciones de ataque que registran la posición del balón (x, y) dentro de una
+// posesión (id_posesion, orden). Un pase con posición forma la "cadena de balón":
+// cada clic es la posición del balón en un cambio de portador.
+const POSITION_ACTIONS = new Set([
+  'pase', 'situacion_1x1_ofensiva', 'lanzamiento_6m', 'lanzamiento_9m', 'perdida_balon_ataque',
+  'falta_reglamento_ofensiva'
+]);
+
+// Acciones que cierran la posesión actual. Tras guardarlas se abre una posesión nueva.
+const POSSESSION_END_ACTIONS = new Set([
+  'lanzamiento_6m', 'lanzamiento_9m', 'lanzamiento_7m', 'perdida_balon_ataque', 'falta_reglamento_ofensiva'
+]);
+
+// Campos de posición y posesión. En 'pase' son obligatorios; en el resto son
+// opcionales para no frenar el etiquetado (sin x, y el evento no entra en xT).
+function positionFields(required) {
+  return [
+    { key: 'id_posesion', label: 'Posesión nº', kind: 'number', min: 1, step: 1, required },
+    { key: 'orden', label: 'Orden en la posesión', kind: 'number', min: 1, step: 1, required },
+    { key: 'superioridad', label: 'Superioridad numérica', kind: 'select', options: SUPERIORIDAD_OPTIONS, required: false, allowEmpty: true },
+    { key: 'x', label: 'x (m, 0-40)', kind: 'number', min: 0, max: COURT_LENGTH_M, step: 0.1, required },
+    { key: 'y', label: 'y (m, 0-20)', kind: 'number', min: 0, max: COURT_WIDTH_M, step: 0.1, required }
+  ];
+}
+
 /* ==========================================================================
    ESQUEMA DE ACCIONES: DEFENSA Y ATAQUE
    ========================================================================== */
@@ -76,7 +126,8 @@ const ACTION_DEFS = {
     { key: 'lanzamiento_9m', label: 'Lanzamiento de 9 m' },
     { key: 'lanzamiento_7m', label: 'Lanzamiento de 7 m' },
     { key: 'falta_reglamento_ofensiva', label: 'Falta al reglamento (ataque)' },
-    { key: 'perdida_balon_ataque', label: 'Pérdida de balón al ataque' }
+    { key: 'perdida_balon_ataque', label: 'Pérdida de balón al ataque' },
+    { key: 'pase', label: 'Pase' }
   ]
 };
 
@@ -111,8 +162,8 @@ const ACTION_FIELD_SCHEMAS = {
   falta_reglamento_defensiva: [
     { key: 'equipo', label: 'Equipo', kind: 'select', options: EQUIPO_OPTIONS, required: true },
     { key: 'jugador', label: 'Jugador', kind: 'text', required: true, placeholder: 'Nombre o número' },
-    { key: 'sancion', label: 'Sanción', kind: 'select', required: true,
-      options: ['amonestación', 'exclusión', 'descalificación'] }
+    { key: 'sancion', label: 'Consecuencia de la falta', kind: 'select', required: true,
+      options: SANCION_DEFENSIVA_OPTIONS }
   ],
   robo_de_balon: [
     { key: 'equipo', label: 'Equipo', kind: 'select', options: EQUIPO_OPTIONS, required: true },
@@ -126,6 +177,11 @@ const ACTION_FIELD_SCHEMAS = {
   ],
 
   // ---- ATAQUE ----
+  pase: [
+    { key: 'equipo', label: 'Equipo', kind: 'select', options: EQUIPO_OPTIONS, required: true },
+    { key: 'jugador', label: 'Jugador con balón', kind: 'text', required: false, placeholder: 'opcional' },
+    ...positionFields(true)
+  ],
   contraataque: [
     { key: 'equipo', label: 'Equipo', kind: 'select', options: EQUIPO_OPTIONS, required: true },
     { key: 'jugador', label: 'Jugador', kind: 'text', required: false, placeholder: 'opcional' },
@@ -136,7 +192,8 @@ const ACTION_FIELD_SCHEMAS = {
     { key: 'equipo', label: 'Equipo del atacante', kind: 'select', options: EQUIPO_OPTIONS, required: true },
     { key: 'jugador', label: 'Atacante', kind: 'text', required: true, placeholder: 'Nombre o número' },
     { key: 'jugador_rival', label: 'Defensor rival', kind: 'text', required: false, placeholder: 'opcional' },
-    { key: 'resultado', label: 'Resultado', kind: 'select', options: ['gana', 'pierde'], required: true }
+    { key: 'resultado', label: 'Resultado', kind: 'select', options: ['gana', 'pierde'], required: true },
+    ...positionFields(false)
   ],
   juego_con_pivote: [
     { key: 'equipo', label: 'Equipo', kind: 'select', options: EQUIPO_OPTIONS, required: true },
@@ -164,13 +221,21 @@ const ACTION_FIELD_SCHEMAS = {
     { key: 'equipo', label: 'Equipo', kind: 'select', options: EQUIPO_OPTIONS, required: true },
     { key: 'jugador', label: 'Lanzador', kind: 'text', required: true, placeholder: 'Nombre o número' },
     { key: 'zona', label: 'Zona', kind: 'select', options: ZONA_TIRO_OPTIONS, required: true },
-    { key: 'resultado', label: 'Resultado', kind: 'select', options: ['gol', 'fallo'], required: true }
+    { key: 'resultado', label: 'Resultado', kind: 'select', options: RESULTADO_LANZAMIENTO_OPTIONS, required: true },
+    // allowEmpty: sin valor por defecto, para que el motivo sea una elección consciente.
+    { key: 'motivo_anulacion', label: 'El gol no cuenta por', kind: 'select', options: MOTIVO_ANULACION_OPTIONS,
+      required: true, allowEmpty: true, showIf: { key: 'resultado', value: 'gol anulado' } },
+    ...positionFields(false)
   ],
   lanzamiento_9m: [
     { key: 'equipo', label: 'Equipo', kind: 'select', options: EQUIPO_OPTIONS, required: true },
     { key: 'jugador', label: 'Lanzador', kind: 'text', required: true, placeholder: 'Nombre o número' },
     { key: 'zona', label: 'Zona', kind: 'select', options: ZONA_TIRO_OPTIONS, required: true },
-    { key: 'resultado', label: 'Resultado', kind: 'select', options: ['gol', 'fallo'], required: true }
+    { key: 'resultado', label: 'Resultado', kind: 'select', options: RESULTADO_LANZAMIENTO_OPTIONS, required: true },
+    // allowEmpty: sin valor por defecto, para que el motivo sea una elección consciente.
+    { key: 'motivo_anulacion', label: 'El gol no cuenta por', kind: 'select', options: MOTIVO_ANULACION_OPTIONS,
+      required: true, allowEmpty: true, showIf: { key: 'resultado', value: 'gol anulado' } },
+    ...positionFields(false)
   ],
   lanzamiento_7m: [
     { key: 'equipo', label: 'Equipo', kind: 'select', options: EQUIPO_OPTIONS, required: true },
@@ -180,13 +245,15 @@ const ACTION_FIELD_SCHEMAS = {
   falta_reglamento_ofensiva: [
     { key: 'equipo', label: 'Equipo', kind: 'select', options: EQUIPO_OPTIONS, required: true },
     { key: 'jugador', label: 'Jugador', kind: 'text', required: true, placeholder: 'Nombre o número' },
-    { key: 'tipo_falta', label: 'Tipo de falta', kind: 'select', options: ['doble bote', 'pasos'], required: true }
+    { key: 'tipo_falta', label: 'Tipo de falta', kind: 'select', options: ['doble bote', 'pasos'], required: true },
+    ...positionFields(false)
   ],
   perdida_balon_ataque: [
     { key: 'equipo', label: 'Equipo', kind: 'select', options: EQUIPO_OPTIONS, required: true },
     { key: 'jugador', label: 'Jugador', kind: 'text', required: false, placeholder: 'opcional' },
     { key: 'zona_cancha', label: 'Zona de cancha', kind: 'select', options: ['cancha propia', 'cancha contraria'], required: true },
-    { key: 'causa', label: 'Causa', kind: 'select', options: ['mal pase', 'mala toma de decisión'], required: true }
+    { key: 'causa', label: 'Causa', kind: 'select', options: ['mal pase', 'mala toma de decisión'], required: true },
+    ...positionFields(false)
   ]
 };
 
@@ -202,7 +269,8 @@ const PORTERO_FIELDS = [
 const CSV_COLUMNS = [
   'tipo_evento', 'marca_tiempo', 'accion', 'equipo', 'jugador', 'jugador_rival',
   'resultado', 'zona', 'sistema', 'sancion', 'ola', 'tipo_falta', 'zona_cancha', 'causa',
-  'portero', 'zona_lanzamiento_relacionada', 'reaccion'
+  'portero', 'zona_lanzamiento_relacionada', 'reaccion',
+  'id_posesion', 'orden', 'x', 'y', 'superioridad', 'motivo_anulacion'
 ];
 
 const JSON_GROUP_KEYS = {
@@ -218,6 +286,9 @@ const JSON_GROUP_KEYS = {
 const state = {
   events: [],
   meta: { homeTeam: '', awayTeam: '', matchDate: '' },
+  possessionId: 1,   // posesión abierta: los pases y lanzamientos nuevos se asignan a ella
+  // Ataque en curso (panel de ataque): puntos {x, y, t, jugador} hasta el cierre.
+  attack: { open: false, equipo: 'local', superioridad: '', points: [] },
   videoFileName: '',
   whiteboardDrawings: []
 };
@@ -248,7 +319,8 @@ const btnFrameBack = document.getElementById('btn-frame-back');
 const btnFrameFwd = document.getElementById('btn-frame-fwd');
 const speedButtons = document.querySelectorAll('.btn-speed');
 
-const eventButtons = document.querySelectorAll('.btn-event');
+const eventButtons = document.querySelectorAll('.btn-event[data-event-type]');
+const btnAttackPanel = document.getElementById('btn-attack-panel');
 const eventsTableBody = document.getElementById('events-table-body');
 const eventsEmptyMsg = document.getElementById('events-empty-msg');
 const eventCountLabel = document.getElementById('event-count');
@@ -258,12 +330,28 @@ const btnExportJson = document.getElementById('btn-export-json');
 
 const modalEvent = document.getElementById('modal-event');
 const modalEventTitle = document.getElementById('modal-event-title');
+const modalEventBox = modalEvent.querySelector('.modal-box');
 const formEvent = document.getElementById('form-event');
 const eventIdField = document.getElementById('event-id');
 const eventTypeField = document.getElementById('event-type');
 const eventTimestampField = document.getElementById('event-timestamp');
 const eventDynamicFields = document.getElementById('event-dynamic-fields');
 const btnCancelEvent = document.getElementById('btn-cancel-event');
+const attackPanel = document.getElementById('attack-panel');
+const attackPossessionLabel = document.getElementById('attack-possession');
+const attackTeam = document.getElementById('attack-team');
+const attackSuperioridad = document.getElementById('attack-superioridad');
+const attackCanvas = document.getElementById('attack-court-canvas');
+const attackPlayerInput = document.getElementById('attack-player');
+const attackPointsList = document.getElementById('attack-points-list');
+const attackTerminalSelect = document.getElementById('attack-terminal');
+const attackTerminalFields = document.getElementById('attack-terminal-fields');
+const btnAttackUndo = document.getElementById('btn-attack-undo');
+const btnAttackSave = document.getElementById('btn-attack-save');
+const btnAttackDiscard = document.getElementById('btn-attack-discard');
+const btnAttackClose = document.getElementById('btn-attack-close');
+const btnNewPossession = document.getElementById('btn-new-possession');
+const possessionLabel = document.getElementById('possession-label');
 
 const btnSessionMeta = document.getElementById('btn-session-meta');
 const modalSessionMeta = document.getElementById('modal-session-meta');
@@ -371,7 +459,9 @@ function persistState() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       events: state.events,
-      meta: state.meta
+      meta: state.meta,
+      possessionId: state.possessionId,
+      attack: state.attack
     }));
   } catch (err) {
     console.warn('No se pudo guardar la sesión en el almacenamiento local:', err);
@@ -380,15 +470,87 @@ function persistState() {
 
 function restoreState() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    let raw = localStorage.getItem(STORAGE_KEY);
+    for (let i = 0; !raw && i < LEGACY_STORAGE_KEYS.length; i++) {
+      raw = localStorage.getItem(LEGACY_STORAGE_KEYS[i]);
+    }
     if (!raw) return;
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed.events)) state.events = parsed.events;
     if (parsed.meta) state.meta = Object.assign(state.meta, parsed.meta);
+    if (Number.isInteger(parsed.possessionId) && parsed.possessionId > 0) {
+      state.possessionId = parsed.possessionId;
+    }
+    if (parsed.attack && Array.isArray(parsed.attack.points)) {
+      state.attack = Object.assign(state.attack, parsed.attack);
+    }
   } catch (err) {
     console.warn('No se pudo restaurar la sesión guardada:', err);
   }
 }
+
+/* ==========================================================================
+   POSESIONES (cadena de balón para xT)
+   ========================================================================== */
+
+function getPossessionEvents(possessionId, excludeEventId) {
+  return state.events
+    .filter((ev) => ev.id !== excludeEventId && Number(ev.fields.id_posesion) === possessionId)
+    .sort((a, b) => Number(a.fields.orden) - Number(b.fields.orden));
+}
+
+function nextPossessionOrder(possessionId) {
+  const orders = getPossessionEvents(possessionId).map((ev) => Number(ev.fields.orden) || 0);
+  return orders.length ? Math.max(...orders) + 1 : 1;
+}
+
+function nextFreePossessionId() {
+  const ids = state.events.map((ev) => Number(ev.fields.id_posesion) || 0);
+  return Math.max(state.possessionId, ...ids) + 1;
+}
+
+function renderPossessionLabel() {
+  possessionLabel.textContent = 'Posesión ' + state.possessionId +
+    ' (' + getPossessionEvents(state.possessionId).length + ' eventos)';
+}
+
+// Valores por defecto de un evento nuevo: posesión abierta, siguiente orden y
+// el equipo del último evento de esa posesión.
+function newEventDefaults() {
+  const inPossession = getPossessionEvents(state.possessionId);
+  const last = inPossession[inPossession.length - 1];
+  return {
+    id_posesion: state.possessionId,
+    orden: nextPossessionOrder(state.possessionId),
+    equipo: last ? last.fields.equipo : undefined
+  };
+}
+
+function startNewPossession() {
+  if (getPossessionEvents(state.possessionId).length === 0) {
+    showToast('La posesión ' + state.possessionId + ' aún no tiene eventos');
+    return;
+  }
+  state.possessionId = nextFreePossessionId();
+  persistState();
+  renderPossessionLabel();
+  showToast('Nueva posesión: ' + state.possessionId);
+}
+
+// Tras guardar un evento nuevo: si cierra la posesión, se abre otra; si no, la
+// posesión del evento pasa a ser la abierta.
+function advancePossession(accionKey, fields) {
+  const endsPossession = POSSESSION_END_ACTIONS.has(accionKey) ||
+    (accionKey === 'situacion_1x1_ofensiva' && fields.resultado === 'pierde');
+  const savedId = Number(fields.id_posesion);
+  if (Number.isInteger(savedId) && savedId > 0) state.possessionId = savedId;
+  if (endsPossession && getPossessionEvents(state.possessionId).length > 0) {
+    state.possessionId = nextFreePossessionId();
+  }
+  renderPossessionLabel();
+}
+
+btnNewPossession.addEventListener('click', startNewPossession);
 
 /* ==========================================================================
    VIDEO: CARGA Y CONTROLES
@@ -453,19 +615,19 @@ speedButtons.forEach((btn) => {
 
 // Crea el elemento de formulario (wrapper + label + input/select) para un
 // campo dado, opcionalmente prefijado con un valor existente.
-function createFieldWrapper(field, existingValue) {
+function createFieldWrapper(field, existingValue, idPrefix = 'field-') {
   const wrapper = document.createElement('div');
   wrapper.className = 'form-field';
 
   const label = document.createElement('label');
-  label.setAttribute('for', 'field-' + field.key);
+  label.setAttribute('for', idPrefix + field.key);
   label.textContent = field.label + (field.required ? ' *' : '');
   wrapper.appendChild(label);
 
   let input;
   if (field.kind === 'select') {
     input = document.createElement('select');
-    input.id = 'field-' + field.key;
+    input.id = idPrefix + field.key;
     input.name = field.key;
     if (field.allowEmpty || !field.required) {
       const emptyOpt = document.createElement('option');
@@ -482,9 +644,14 @@ function createFieldWrapper(field, existingValue) {
   } else {
     input = document.createElement('input');
     input.type = field.kind === 'number' ? 'number' : 'text';
-    input.id = 'field-' + field.key;
+    input.id = idPrefix + field.key;
     input.name = field.key;
     if (field.placeholder) input.placeholder = field.placeholder;
+    if (field.kind === 'number') {
+      ['min', 'max', 'step'].forEach((attr) => {
+        if (field[attr] !== undefined) input[attr] = field[attr];
+      });
+    }
   }
   if (field.required) input.required = true;
 
@@ -496,8 +663,49 @@ function createFieldWrapper(field, existingValue) {
   return wrapper;
 }
 
+// Dibuja los campos de un esquema dentro de `container`. Un campo con
+// `showIf: { key, value }` solo se muestra (y solo es obligatorio) cuando el
+// campo `key` tiene ese valor. `excludeKeys` omite campos que el llamador rellena.
+function renderSchemaFields(container, schema, values, idPrefix = 'field-', excludeKeys = null) {
+  const fields = schema.filter((f) => !(excludeKeys && excludeKeys.has(f.key)));
+  fields.forEach((field) => {
+    container.appendChild(createFieldWrapper(field, values && values[field.key], idPrefix));
+  });
+
+  const updateConditional = () => {
+    fields.filter((f) => f.showIf).forEach((field) => {
+      const trigger = container.querySelector('#' + idPrefix + field.showIf.key);
+      const input = container.querySelector('#' + idPrefix + field.key);
+      const visible = !!trigger && trigger.value === field.showIf.value;
+      input.closest('.form-field').classList.toggle('hidden', !visible);
+      input.required = visible && !!field.required;
+    });
+  };
+  fields.filter((f) => f.showIf).forEach((field) => {
+    const trigger = container.querySelector('#' + idPrefix + field.showIf.key);
+    if (trigger) trigger.addEventListener('change', updateConditional);
+  });
+  updateConditional();
+}
+
+// Lee los campos de un esquema. Devuelve { fields } o { error, input } si falta
+// un campo obligatorio. Los campos condicionales ocultos no se guardan.
+function readSchemaFields(container, schema, idPrefix = 'field-', excludeKeys = null) {
+  const fields = {};
+  for (const field of schema) {
+    if (excludeKeys && excludeKeys.has(field.key)) continue;
+    const input = container.querySelector('#' + idPrefix + field.key);
+    if (input.closest('.form-field').classList.contains('hidden')) continue;
+    const value = input.value;
+    if (field.required && !value) return { error: field, input };
+    fields[field.key] = field.kind === 'number' && value !== '' ? Number(value) : value;
+  }
+  return { fields };
+}
+
 function renderPorteroFields(existingFields) {
   eventDynamicFields.innerHTML = '';
+  modalEventBox.classList.remove('with-court');
   PORTERO_FIELDS.forEach((field) => {
     eventDynamicFields.appendChild(createFieldWrapper(field, existingFields && existingFields[field.key]));
   });
@@ -549,9 +757,169 @@ function renderAccionSpecificFields(accionKey, existingFields) {
   const container = document.getElementById('accion-fields-container');
   container.innerHTML = '';
   const schema = ACTION_FIELD_SCHEMAS[accionKey];
-  schema.forEach((field) => {
-    container.appendChild(createFieldWrapper(field, existingFields && existingFields[field.key]));
+  // Evento nuevo (sin campos previos): se propone posesión, orden y equipo.
+  const values = existingFields || newEventDefaults();
+  renderSchemaFields(container, schema, values);
+  modalEventBox.classList.toggle('with-court', POSITION_ACTIONS.has(accionKey));
+  if (POSITION_ACTIONS.has(accionKey)) attachCourtPicker(container, !existingFields);
+}
+
+/* ==========================================================================
+   CANCHA PARA CAPTURAR LA POSICIÓN DEL BALÓN
+   ========================================================================== */
+
+function courtToCanvas(x, y) {
+  return {
+    px: COURT_MARGIN_PX + x * COURT_SCALE_PX,
+    py: COURT_MARGIN_PX + (COURT_WIDTH_M - y) * COURT_SCALE_PX
+  };
+}
+
+// Convierte un clic sobre el canvas a metros de cancha (recortado a los bordes).
+function canvasEventToCourt(canvas, e) {
+  const p = getCanvasPoint(canvas, e);
+  const x = (p.x - COURT_MARGIN_PX) / COURT_SCALE_PX;
+  const y = COURT_WIDTH_M - (p.y - COURT_MARGIN_PX) / COURT_SCALE_PX;
+  const clamp = (v, max) => Math.round(Math.min(max, Math.max(0, v)) * 10) / 10;
+  return { x: clamp(x, COURT_LENGTH_M), y: clamp(y, COURT_WIDTH_M) };
+}
+
+function drawCourtLines(ctx) {
+  const left = COURT_MARGIN_PX;
+  const top = COURT_MARGIN_PX;
+  const width = COURT_LENGTH_M * COURT_SCALE_PX;
+  const height = COURT_WIDTH_M * COURT_SCALE_PX;
+  ctx.strokeStyle = COURT_COLOR_LINE;
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([]);
+  ctx.strokeRect(left, top, width, height);
+
+  ctx.beginPath();
+  ctx.moveTo(left + width / 2, top);
+  ctx.lineTo(left + width / 2, top + height);
+  ctx.stroke();
+
+  const goalTop = courtToCanvas(COURT_LENGTH_M, COURT_GOAL_Y1);
+  const goalBottom = courtToCanvas(COURT_LENGTH_M, COURT_GOAL_Y0);
+  ctx.strokeRect(goalTop.px, goalTop.py, 0.8 * COURT_SCALE_PX, goalBottom.py - goalTop.py);
+
+  // Líneas de 6 m (continua) y de 9 m (discontinua): arcos alrededor de los
+  // postes y tramo recto de 3 m frente a la portería. El arco se recorta a la cancha.
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(left, top, width, height);
+  ctx.clip();
+  [[6, []], [9, [6, 5]]].forEach(([radius, dash]) => {
+    const r = radius * COURT_SCALE_PX;
+    ctx.setLineDash(dash);
+    ctx.beginPath();
+    ctx.arc(goalTop.px, goalTop.py, r, Math.PI, 1.5 * Math.PI);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(goalBottom.px, goalBottom.py, r, 0.5 * Math.PI, Math.PI);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(goalTop.px - r, goalTop.py);
+    ctx.lineTo(goalBottom.px - r, goalBottom.py);
+    ctx.stroke();
   });
+  ctx.restore();
+
+  const seven = courtToCanvas(COURT_LENGTH_M - 7, 10);
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  ctx.moveTo(seven.px, seven.py - COURT_SCALE_PX / 2);
+  ctx.lineTo(seven.px, seven.py + COURT_SCALE_PX / 2);
+  ctx.stroke();
+}
+
+// Flecha entre dos posiciones de la cadena de balón (reutiliza la flecha de la pizarra).
+function drawCourtArrow(ctx, from, to, color) {
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 2;
+  ctx.setLineDash([]);
+  drawBoardArrow(ctx, { x1: from.px, y1: from.py, x2: to.px, y2: to.py, size: 2 });
+}
+
+function drawCourtMarker(ctx, point, color, label) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(point.px, point.py, 9, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#14171c';
+  ctx.font = 'bold 13px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, point.px, point.py + 0.5);
+}
+
+// Junta varios campos en una sola fila para acortar el formulario.
+function groupFieldsInRow(container, keys) {
+  const wrappers = keys.map((key) => container.querySelector('#field-' + key).closest('.form-field'));
+  const row = document.createElement('div');
+  row.className = 'form-field-row';
+  container.insertBefore(row, wrappers[0]);
+  wrappers.forEach((w) => row.appendChild(w));
+}
+
+// Inserta la cancha antes del campo x. Al hacer clic se rellenan x, y; la
+// cadena de balón de la posesión elegida se dibuja como referencia.
+function attachCourtPicker(container, isNewEvent) {
+  const xInput = container.querySelector('#field-x');
+  const yInput = container.querySelector('#field-y');
+  const possessionInput = container.querySelector('#field-id_posesion');
+  const orderInput = container.querySelector('#field-orden');
+
+  const wrapper = document.createElement('div');
+  wrapper.className = 'form-field';
+  const hint = document.createElement('label');
+  hint.textContent = 'Posición del balón: clic en la cancha (el equipo ataca hacia la derecha)';
+  const canvas = document.createElement('canvas');
+  canvas.className = 'court-canvas';
+  canvas.width = COURT_LENGTH_M * COURT_SCALE_PX + 2 * COURT_MARGIN_PX;
+  canvas.height = COURT_WIDTH_M * COURT_SCALE_PX + 2 * COURT_MARGIN_PX;
+  wrapper.appendChild(hint);
+  wrapper.appendChild(canvas);
+  container.insertBefore(wrapper, xInput.closest('.form-field'));
+  groupFieldsInRow(container, ['id_posesion', 'orden']);
+  groupFieldsInRow(container, ['x', 'y']);
+
+  function redraw() {
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    drawCourtLines(ctx);
+
+    const previous = getPossessionEvents(Number(possessionInput.value), editingEventId)
+      .filter((ev) => ev.fields.x !== undefined && ev.fields.x !== '' && ev.fields.y !== undefined && ev.fields.y !== '');
+    const points = previous.map((ev) => courtToCanvas(Number(ev.fields.x), Number(ev.fields.y)));
+    for (let i = 1; i < points.length; i++) {
+      drawCourtArrow(ctx, points[i - 1], points[i], COURT_COLOR_PREVIOUS);
+    }
+    points.forEach((point, i) => drawCourtMarker(ctx, point, COURT_COLOR_PREVIOUS, String(previous[i].fields.orden)));
+
+    if (xInput.value !== '' && yInput.value !== '') {
+      const current = courtToCanvas(Number(xInput.value), Number(yInput.value));
+      if (points.length > 0) drawCourtArrow(ctx, points[points.length - 1], current, COURT_COLOR_CURRENT);
+      drawCourtMarker(ctx, current, COURT_COLOR_CURRENT, orderInput.value || '');
+    }
+  }
+
+  canvas.addEventListener('click', (e) => {
+    const point = canvasEventToCourt(canvas, e);
+    xInput.value = point.x;
+    yInput.value = point.y;
+    redraw();
+    xInput.focus();  // Enter guarda el evento sin volver a usar el ratón
+  });
+
+  [xInput, yInput, orderInput].forEach((input) => input.addEventListener('input', redraw));
+  possessionInput.addEventListener('input', () => {
+    if (isNewEvent) orderInput.value = nextPossessionOrder(Number(possessionInput.value));
+    redraw();
+  });
+
+  redraw();
 }
 
 function buildDynamicFields(eventType, existingFields) {
@@ -592,6 +960,7 @@ function openEventForm(eventType, existingEvent) {
 
 function closeEventForm() {
   modalEvent.classList.add('hidden');
+  modalEventBox.classList.remove('with-court');
   formEvent.reset();
   editingEventId = null;
 }
@@ -616,6 +985,7 @@ formEvent.addEventListener('submit', (e) => {
   }
 
   const fields = {};
+  let accionKey = null;
 
   if (eventType === 'portero') {
     for (const field of PORTERO_FIELDS) {
@@ -629,22 +999,19 @@ formEvent.addEventListener('submit', (e) => {
       fields[field.key] = value;
     }
   } else {
-    const accionKey = document.getElementById('field-accion').value;
+    accionKey = document.getElementById('field-accion').value;
     if (!accionKey || !ACTION_FIELD_SCHEMAS[accionKey]) {
       showToast('Selecciona una acción');
       return;
     }
     fields.accion = ACTION_LABEL_BY_KEY[accionKey];
-    for (const field of ACTION_FIELD_SCHEMAS[accionKey]) {
-      const inputEl = document.getElementById('field-' + field.key);
-      const value = inputEl.value;
-      if (field.required && !value) {
-        showToast('Falta el campo obligatorio: ' + field.label);
-        inputEl.focus();
-        return;
-      }
-      fields[field.key] = value;
+    const read = readSchemaFields(document, ACTION_FIELD_SCHEMAS[accionKey]);
+    if (read.error) {
+      showToast('Falta el campo obligatorio: ' + read.error.label);
+      read.input.focus();
+      return;
     }
+    Object.assign(fields, read.fields);
   }
 
   if (editingEventId) {
@@ -660,10 +1027,12 @@ formEvent.addEventListener('submit', (e) => {
       fields
     });
     showToast('Evento guardado: ' + EVENT_TYPE_LABELS[eventType]);
+    if (accionKey) advancePossession(accionKey, fields);
   }
 
   persistState();
   renderEventsTable();
+  renderPossessionLabel();
   closeEventForm();
 });
 
@@ -682,11 +1051,17 @@ function summarizeEvent(ev) {
     : (ev.fields.equipo || '?');
 
   const trailing = [
-    ev.fields.resultado, ev.fields.zona, ev.fields.sistema, ev.fields.sancion,
+    ev.fields.resultado, ev.fields.motivo_anulacion, ev.fields.zona, ev.fields.sistema, ev.fields.sancion,
     ev.fields.tipo_falta, ev.fields.zona_cancha, ev.fields.causa, ev.fields.ola
   ].filter(Boolean).join(' / ');
 
-  return `${accionLabel} — ${who}${trailing ? ' → ' + trailing : ''}`;
+  // Posesión y posición del balón (si el evento las tiene): "P3.2 (12.5, 8.0)"
+  const hasPosition = ev.fields.x !== undefined && ev.fields.x !== '' && ev.fields.y !== undefined && ev.fields.y !== '';
+  const chain = ev.fields.id_posesion
+    ? ` [P${ev.fields.id_posesion}.${ev.fields.orden || '?'}${hasPosition ? ` (${ev.fields.x}, ${ev.fields.y})` : ''}]`
+    : '';
+
+  return `${accionLabel} — ${who}${trailing ? ' → ' + trailing : ''}${chain}`;
 }
 
 function renderEventsTable() {
@@ -737,6 +1112,7 @@ function renderEventsTable() {
         state.events = state.events.filter((e) => e.id !== ev.id);
         persistState();
         renderEventsTable();
+        renderPossessionLabel();
         showToast('Evento eliminado');
       }
     });
@@ -916,11 +1292,16 @@ boardSizeRange.addEventListener('input', () => {
   boardActiveSize = Number(boardSizeRange.value) || 4;
 });
 
-function getBoardPointFromEvent(e) {
-  const rect = boardCanvas.getBoundingClientRect();
-  const scaleX = boardCanvas.width / rect.width;
-  const scaleY = boardCanvas.height / rect.height;
+// Posición del puntero en coordenadas del canvas (compensa el escalado por CSS).
+function getCanvasPoint(canvas, e) {
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = canvas.width / rect.width;
+  const scaleY = canvas.height / rect.height;
   return { x: (e.clientX - rect.left) * scaleX, y: (e.clientY - rect.top) * scaleY };
+}
+
+function getBoardPointFromEvent(e) {
+  return getCanvasPoint(boardCanvas, e);
 }
 
 boardCanvas.addEventListener('pointerdown', (e) => {
@@ -1119,6 +1500,198 @@ function renderBoardGallery() {
 }
 
 /* ==========================================================================
+   PANEL DE ATAQUE: CADENA DE BALÓN
+   ========================================================================== */
+
+// Un ataque se etiqueta punto a punto (un clic por cambio de portador) y se
+// guarda de una vez al cerrarlo: los puntos previos son pases y el último punto
+// es la posición del cierre (lanzamiento, pérdida o falta ofensiva).
+const ATTACK_TERMINAL_KEYS = [
+  'lanzamiento_9m', 'lanzamiento_6m', 'perdida_balon_ataque', 'falta_reglamento_ofensiva'
+];
+// Campos del cierre que el panel rellena solo: equipo, posesión y posición
+// vienen del panel; la zona de cancha de una pérdida se deduce de x.
+const ATTACK_AUTO_FIELDS = new Set([
+  'equipo', 'id_posesion', 'orden', 'superioridad', 'x', 'y', 'zona_cancha'
+]);
+const ATTACK_FIELD_PREFIX = 'attack-field-';
+
+function fillSelect(select, options, withEmpty) {
+  select.innerHTML = '';
+  if (withEmpty) select.appendChild(new Option('— sin especificar —', ''));
+  options.forEach((opt) => select.appendChild(new Option(opt, opt)));
+}
+
+function renderAttackTerminalFields() {
+  attackTerminalFields.innerHTML = '';
+  renderSchemaFields(attackTerminalFields, ACTION_FIELD_SCHEMAS[attackTerminalSelect.value], null,
+    ATTACK_FIELD_PREFIX, ATTACK_AUTO_FIELDS);
+}
+
+function redrawAttackCanvas() {
+  const ctx = attackCanvas.getContext('2d');
+  ctx.clearRect(0, 0, attackCanvas.width, attackCanvas.height);
+  drawCourtLines(ctx);
+  const points = state.attack.points.map((pt) => courtToCanvas(pt.x, pt.y));
+  for (let i = 1; i < points.length; i++) {
+    drawCourtArrow(ctx, points[i - 1], points[i], COURT_COLOR_PREVIOUS);
+  }
+  points.forEach((point, i) => {
+    const isLast = i === points.length - 1;
+    drawCourtMarker(ctx, point, isLast ? COURT_COLOR_CURRENT : COURT_COLOR_PREVIOUS, String(i + 1));
+  });
+}
+
+function renderAttackPoints() {
+  const points = state.attack.points;
+  attackPointsList.innerHTML = '';
+  points.forEach((pt, i) => {
+    const item = document.createElement('li');
+    const isLast = i === points.length - 1;
+    item.className = 'attack-point' + (isLast ? ' last' : '');
+    item.textContent = `${i + 1}${isLast ? ' (cierre)' : ''} · ${pt.x}, ${pt.y} · ${formatTime(pt.t)}` +
+      (pt.jugador ? ' · ' + pt.jugador : '');
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'attack-point-remove';
+    removeBtn.textContent = '×';
+    removeBtn.title = 'Quitar este punto';
+    removeBtn.addEventListener('click', () => removeAttackPoint(i));
+    item.appendChild(removeBtn);
+    attackPointsList.appendChild(item);
+  });
+  btnAttackUndo.disabled = points.length === 0;
+}
+
+function renderAttackPanel() {
+  attackPanel.classList.toggle('hidden', !state.attack.open);
+  attackTeam.value = state.attack.equipo;
+  attackSuperioridad.value = state.attack.superioridad;
+  attackPossessionLabel.textContent = state.possessionId;
+  renderAttackPoints();
+  redrawAttackCanvas();
+}
+
+function openAttackPanel() {
+  state.attack.open = true;
+  persistState();
+  renderAttackPanel();
+  attackPanel.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+function closeAttackPanel() {
+  state.attack.open = false;
+  persistState();
+  renderAttackPanel();
+}
+
+function addAttackPoint(e) {
+  const point = canvasEventToCourt(attackCanvas, e);
+  state.attack.points.push({
+    x: point.x,
+    y: point.y,
+    t: videoPlayer.src ? videoPlayer.currentTime : 0,
+    jugador: attackPlayerInput.value.trim()
+  });
+  attackPlayerInput.value = '';
+  persistState();
+  renderAttackPanel();
+}
+
+function removeAttackPoint(index) {
+  state.attack.points.splice(index, 1);
+  persistState();
+  renderAttackPanel();
+}
+
+function discardAttack() {
+  if (state.attack.points.length > 0 && !confirm('¿Descartar los puntos de este ataque?')) return;
+  state.attack.points = [];
+  persistState();
+  renderAttackPanel();
+}
+
+function saveAttack() {
+  const { points, equipo, superioridad } = state.attack;
+  if (points.length === 0) {
+    showToast('Añade al menos un punto (el último es la posición del cierre)');
+    return;
+  }
+  const terminalKey = attackTerminalSelect.value;
+  const read = readSchemaFields(attackTerminalFields, ACTION_FIELD_SCHEMAS[terminalKey],
+    ATTACK_FIELD_PREFIX, ATTACK_AUTO_FIELDS);
+  if (read.error) {
+    showToast('Falta el campo obligatorio: ' + read.error.label);
+    read.input.focus();
+    return;
+  }
+
+  // Posesión propia para este ataque (nunca se mezcla con eventos ya guardados).
+  const possessionId = getPossessionEvents(state.possessionId).length > 0
+    ? nextFreePossessionId()
+    : state.possessionId;
+  const chain = (order, point) => ({
+    id_posesion: possessionId, orden: order, superioridad, x: point.x, y: point.y
+  });
+
+  const last = points[points.length - 1];
+  const newEvents = points.slice(0, -1).map((pt, i) => ({
+    id: generateId(),
+    eventType: 'ataque',
+    timestampSeconds: pt.t,
+    fields: Object.assign({ accion: ACTION_LABEL_BY_KEY.pase, equipo, jugador: pt.jugador }, chain(i + 1, pt))
+  }));
+  const terminalFields = Object.assign({ accion: ACTION_LABEL_BY_KEY[terminalKey], equipo }, read.fields);
+  if (terminalKey === 'perdida_balon_ataque') {
+    terminalFields.zona_cancha = last.x < COURT_LENGTH_M / 2 ? 'cancha propia' : 'cancha contraria';
+  }
+  newEvents.push({
+    id: generateId(),
+    eventType: 'ataque',
+    timestampSeconds: last.t,
+    fields: Object.assign(terminalFields, chain(points.length, last))
+  });
+
+  state.events.push(...newEvents);
+  state.possessionId = nextFreePossessionId();
+  state.attack.points = [];
+  // Tras un cierre suele atacar el otro equipo; se puede cambiar en el panel.
+  state.attack.equipo = EQUIPO_OPTIONS.find((team) => team !== equipo) || equipo;
+  persistState();
+  renderEventsTable();
+  renderPossessionLabel();
+  renderAttackTerminalFields();
+  renderAttackPanel();
+  showToast('Ataque guardado (' + newEvents.length + ' eventos)');
+}
+
+function initAttackPanel() {
+  fillSelect(attackTeam, EQUIPO_OPTIONS, false);
+  fillSelect(attackSuperioridad, SUPERIORIDAD_OPTIONS, true);
+  attackCanvas.width = COURT_LENGTH_M * COURT_SCALE_PX + 2 * COURT_MARGIN_PX;
+  attackCanvas.height = COURT_WIDTH_M * COURT_SCALE_PX + 2 * COURT_MARGIN_PX;
+  attackTerminalSelect.innerHTML = '';
+  ATTACK_TERMINAL_KEYS.forEach((key) => {
+    attackTerminalSelect.appendChild(new Option(ACTION_LABEL_BY_KEY[key], key));
+  });
+  renderAttackTerminalFields();
+
+  attackTeam.addEventListener('change', () => { state.attack.equipo = attackTeam.value; persistState(); });
+  attackSuperioridad.addEventListener('change', () => {
+    state.attack.superioridad = attackSuperioridad.value;
+    persistState();
+  });
+  attackCanvas.addEventListener('click', addAttackPoint);
+  btnAttackUndo.addEventListener('click', () => removeAttackPoint(state.attack.points.length - 1));
+  attackTerminalSelect.addEventListener('change', renderAttackTerminalFields);
+  btnAttackSave.addEventListener('click', saveAttack);
+  btnAttackDiscard.addEventListener('click', discardAttack);
+  btnAttackClose.addEventListener('click', closeAttackPanel);
+  btnAttackPanel.addEventListener('click', openAttackPanel);
+  renderAttackPanel();
+}
+
+/* ==========================================================================
    ATAJOS DE TECLADO GLOBALES
    ========================================================================== */
 
@@ -1169,6 +1742,21 @@ document.addEventListener('keydown', (e) => {
     openWhiteboard();
     return;
   }
+  if (lowerKey === 'n') {
+    e.preventDefault();
+    startNewPossession();
+    return;
+  }
+  if (lowerKey === 'a') {
+    e.preventDefault();
+    openAttackPanel();
+    return;
+  }
+  if (e.key === 'Backspace' && state.attack.open && state.attack.points.length > 0) {
+    e.preventDefault();
+    removeAttackPoint(state.attack.points.length - 1);
+    return;
+  }
   if (SHORTCUTS[lowerKey]) {
     e.preventDefault();
     openEventForm(SHORTCUTS[lowerKey]);
@@ -1180,7 +1768,7 @@ document.addEventListener('keydown', (e) => {
    ========================================================================== */
 
 window.addEventListener('beforeunload', (e) => {
-  if (state.events.length === 0) return;
+  if (state.events.length === 0 && state.attack.points.length === 0) return;
   e.preventDefault();
   e.returnValue = '';
 });
@@ -1194,7 +1782,9 @@ setInterval(persistState, 15000);
 
 function init() {
   restoreState();
+  initAttackPanel();
   renderEventsTable();
+  renderPossessionLabel();
   if (state.events.length > 0) {
     showToast('Sesión anterior restaurada (' + state.events.length + ' eventos)');
   }

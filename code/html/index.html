@@ -48,24 +48,87 @@
       </div>
     </div>
 
+    <!-- ============ PANEL DE ATAQUE (cadena de balón) ============ -->
+    <section id="attack-panel" class="attack-panel hidden">
+      <div class="attack-panel-header">
+        <h2>Ataque en curso · posesión <span id="attack-possession">1</span></h2>
+        <button id="btn-attack-close" class="btn-secondary" type="button" title="Ocultar el panel (los puntos se conservan)">Ocultar</button>
+      </div>
+
+      <div class="form-field-row">
+        <div class="form-field">
+          <label for="attack-team">Equipo que ataca</label>
+          <select id="attack-team"></select>
+        </div>
+        <div class="form-field">
+          <label for="attack-superioridad">Superioridad numérica</label>
+          <select id="attack-superioridad"></select>
+        </div>
+        <div class="form-field">
+          <label for="attack-player">Jugador con balón (siguiente punto)</label>
+          <input type="text" id="attack-player" placeholder="opcional">
+        </div>
+      </div>
+
+      <p class="attack-hint">
+        Haz clic en la cancha en cada cambio de portador (el equipo ataca hacia la derecha).
+        El <strong>último punto</strong> es la posición del cierre. Nada se guarda hasta pulsar
+        <em>Guardar ataque</em>. <kbd>Retroceso</kbd> quita el último punto.
+      </p>
+      <div class="attack-panel-body">
+      <div class="attack-panel-court">
+      <canvas id="attack-court-canvas" class="court-canvas"></canvas>
+
+      <div class="attack-points-row">
+        <ul id="attack-points-list" class="attack-points-list"></ul>
+        <button id="btn-attack-undo" class="btn-icon" type="button">Quitar último punto</button>
+      </div>
+      </div>
+
+      <div class="attack-finish">
+        <div class="form-field">
+          <label for="attack-terminal">Cierre del ataque</label>
+          <select id="attack-terminal"></select>
+        </div>
+        <div id="attack-terminal-fields"></div>
+        <div class="form-actions">
+          <button id="btn-attack-discard" class="btn-secondary" type="button">Descartar puntos</button>
+          <button id="btn-attack-save" class="btn-primary" type="button">Guardar ataque</button>
+        </div>
+      </div>
+      </div>
+    </section>
+
     <div class="shortcuts-hint">
       <strong>Atajos:</strong>
       Espacio = Reproducir/Pausar &nbsp;|&nbsp; ← → = Fotograma &nbsp;|&nbsp;
       <kbd>A</kbd> Ataque &nbsp;
+      <kbd>O</kbd> Otra acción de ataque &nbsp;
       <kbd>D</kbd> Defensa &nbsp;
       <kbd>T</kbd> Portero &nbsp;|&nbsp;
+      <kbd>N</kbd> Nueva posesión &nbsp;
       <kbd>P</kbd> Pizarra táctica
     </div>
 
     <div class="event-buttons">
+      <button id="btn-attack-panel" class="btn-event" type="button">
+        <kbd>A</kbd> Ataque (cadena de balón)
+      </button>
       <button class="btn-event" data-event-type="ataque" type="button">
-        <kbd>A</kbd> Ataque
+        <kbd>O</kbd> Otra acción de ataque
       </button>
       <button class="btn-event" data-event-type="defensa" type="button">
         <kbd>D</kbd> Defensa
       </button>
       <button class="btn-event" data-event-type="portero" type="button">
         <kbd>T</kbd> Actuación del portero
+      </button>
+    </div>
+
+    <div class="possession-row">
+      <span id="possession-label" class="possession-label">Posesión 1 (0 eventos)</span>
+      <button id="btn-new-possession" class="btn-secondary" type="button" title="Cerrar la posesión actual y abrir otra (N)">
+        <kbd>N</kbd> Nueva posesión
       </button>
     </div>
 

@@ -178,6 +178,12 @@ bleiben.
 - Diese Punkte sind für spätere Phasen vorgesehen und sollen im Code auch nicht
   vorbereitet oder angedeutet werden, um den Umfang klein zu halten.
 
+> **Nachtrag (Phase 2):** Positionsdaten und ein xT-Modell (Expected Threat) sind
+> inzwischen umgesetzt: x/y-Klick-Erfassung im Tagger (`id_posesion`, `orden`, `x`,
+> `y`) und die Auswertung in `analysis/xt/`. Siehe `sphinx/source/xt.rst`. Ein
+> xG-Modell im engeren Sinn bleibt außerhalb des Umfangs (nur die Wurfquote pro
+> Zelle als Baustein von xT).
+
 ## Akzeptanzkriterien
 
 - Ein Video kann geladen, abgespielt und framegenau navigiert werden.

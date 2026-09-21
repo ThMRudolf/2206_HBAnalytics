@@ -54,7 +54,8 @@ aplican a un evento quedan vacías en esa fila.
    * - ``sistema``
      - Sistema defensivo, solo en "Tipo de defensa".
    * - ``sancion``
-     - Sanción disciplinaria, solo en faltas defensivas.
+     - Consecuencia de una falta defensiva: tiro libre, exclusión de
+       2 min, tarjeta amarilla o tarjeta roja.
    * - ``ola``
      - Ola de contraataque (1:5 / 2:4), solo en contraataques.
    * - ``tipo_falta``
@@ -70,6 +71,19 @@ aplican a un evento quedan vacías en esa fila.
      - Zona del lanzamiento al que reaccionó el portero.
    * - ``reaccion``
      - Reacción del portero.
+   * - ``id_posesion``
+     - Número de la posesión a la que pertenece el evento (ver
+       :doc:`xt`).
+   * - ``orden``
+     - Orden del evento dentro de la posesión.
+   * - ``x``, ``y``
+     - Posición del balón en metros (x de 0 a 40, y de 0 a 20; el
+       equipo ataca hacia x = 40).
+   * - ``superioridad``
+     - igualdad / superioridad / inferioridad / portero jugador.
+   * - ``motivo_anulacion``
+     - Solo en lanzamientos con resultado *gol anulado*: falta ofensiva,
+       falta defensiva o pisa el área (Kreis).
 
 El archivo CSV usa codificación UTF-8 con BOM, para que Excel abra
 correctamente los caracteres acentuados y la ``ñ``.

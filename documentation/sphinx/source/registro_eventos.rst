@@ -33,8 +33,16 @@ Flujo general para etiquetar un evento
 Ataque
 --------
 
-Se accede con la tecla ``A`` o el botón **Ataque**. Estas son las once
-acciones disponibles y sus campos:
+Un ataque se etiqueta de dos maneras:
+
+* **Ataque (cadena de balón)**, tecla ``A``: abre el panel de ataque debajo
+  del video. Se hace clic en la cancha en cada cambio de portador y el
+  ataque se guarda de una vez al elegir el **cierre** (lanzamiento, pérdida
+  de balón o falta ofensiva). Ver :doc:`xt`.
+* **Otra acción de ataque**, tecla ``O``: abre el formulario de un solo
+  evento para el resto de acciones (contraataque, 1x1, pivote, permuta,
+  desdoble, cruce, lanzamiento de 7 m...). Estas son las acciones
+  disponibles y sus campos:
 
 Contraataque
 ~~~~~~~~~~~~~~
@@ -188,7 +196,11 @@ distancia de lanzamiento.
        extremo derecho / extremo izquierdo
    * - Resultado
      - Sí
-     - gol / fallo
+     - gol / fallo / bloqueado (la defensa bloquea el lanzamiento) /
+       gol anulado (entra, pero el gol no cuenta)
+   * - El gol no cuenta por
+     - Sí, si el resultado es *gol anulado*
+     - falta ofensiva / falta defensiva / pisa el área (Kreis)
 
 Lanzamiento de 7 m
 ~~~~~~~~~~~~~~~~~~~~~
@@ -343,9 +355,9 @@ Falta al reglamento (defensa)
    * - Jugador
      - Sí
      - texto libre (nombre o número)
-   * - Sanción
+   * - Consecuencia de la falta
      - Sí
-     - amonestación / exclusión / descalificación
+     - tiro libre / exclusión de 2 min / tarjeta amarilla / tarjeta roja
 
 Robo de balón
 ~~~~~~~~~~~~~~~

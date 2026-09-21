@@ -24,6 +24,7 @@ a CSV o JSON para su análisis posterior.
    pizarra_tactica
    edicion_eliminacion
    exportacion
+   xt
    persistencia
    preguntas_frecuentes
 

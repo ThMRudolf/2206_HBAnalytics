@@ -193,7 +193,7 @@ h1, h2 { margin: 0; }
 
 .event-buttons {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 8px;
 }
 
@@ -505,6 +505,136 @@ h1, h2 { margin: 0; }
   justify-content: flex-end;
   gap: 10px;
   margin-top: 18px;
+}
+
+/* ============ POSESIÓN Y CANCHA (xT) ============ */
+
+.possession-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.possession-label {
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+
+.possession-row kbd {
+  background: var(--color-accent);
+  color: var(--color-accent-text);
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.modal-box.with-court { width: 640px; }
+
+.attack-panel {
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius);
+  padding: 14px;
+  background: var(--color-bg);
+}
+
+.attack-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.attack-panel-header h2 { font-size: 15px; }
+
+.attack-panel .form-field input[type="text"] { width: 100%; }
+
+.attack-hint {
+  margin: 0 0 8px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.attack-hint kbd {
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 11px;
+}
+
+.attack-points-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 10px 0;
+}
+
+.attack-points-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 24px;
+}
+
+.attack-point {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--color-bg-elevated);
+  border: 1px solid #3d7bff;
+  border-radius: 12px;
+  padding: 2px 4px 2px 10px;
+  font-size: 12px;
+}
+
+.attack-point.last { border-color: var(--color-accent); }
+
+.attack-point-remove {
+  background: none;
+  border: none;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  padding: 0 4px;
+}
+
+.attack-point-remove:hover { color: var(--color-danger); }
+
+/* Spielfeld a la izquierda, cierre del ataque a la derecha; en pantallas estrechas, en columna. */
+.attack-panel-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(240px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.attack-finish {
+  border-left: 1px solid var(--color-border);
+  padding-left: 14px;
+}
+
+@media (max-width: 1150px) {
+  .attack-panel-body { grid-template-columns: 1fr; }
+  .attack-finish {
+    border-left: none;
+    border-top: 1px solid var(--color-border);
+    padding: 12px 0 0;
+  }
+}
+
+.court-canvas {
+  width: 100%;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  cursor: crosshair;
 }
 
 /* ============ PIZARRA TÁCTICA (WHITEBOARD) ============ */
