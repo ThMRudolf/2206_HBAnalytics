@@ -25,17 +25,27 @@ const STORAGE_KEY = 'hb_tagging_session_v3';
 // Versiones anteriores: sus eventos siguen siendo válidos (sin posición) y se migran al restaurar.
 const LEGACY_STORAGE_KEYS = ['hb_tagging_session_v2'];
 
-// Cancha para capturar la posición del balón (modelo xT). Metros; el equipo
-// que ataca lo hace SIEMPRE hacia la derecha (portería en x = 40, y = 10).
+// Cancha para capturar la posición del balón (modelo xT). Metros, con el origen
+// (0, 0) en el CENTRO de la cancha: x de -20 (portería izquierda) a +20 (portería
+// derecha), y de -10 (abajo) a +10 (arriba). El equipo puede atacar cualquiera de
+// las dos porterías (`direccion_ataque`); el análisis refleja las posiciones
+// para tratar todos los ataques como si fueran hacia la derecha.
 const COURT_LENGTH_M = 40;
 const COURT_WIDTH_M = 20;
+const COURT_HALF_LENGTH_M = COURT_LENGTH_M / 2;
+const COURT_HALF_WIDTH_M = COURT_WIDTH_M / 2;
+const COURT_GOAL_HALF_WIDTH_M = 1.5;   // portería de 3 m
 const COURT_SCALE_PX = 20;   // píxeles de canvas por metro
 const COURT_MARGIN_PX = 20;
-const COURT_GOAL_Y0 = 8.5;
-const COURT_GOAL_Y1 = 11.5;
+// Versión del sistema de coordenadas guardado: 1 = origen en la esquina (x 0-40,
+// y 0-20), 2 = origen en el centro. Las sesiones guardadas con 1 se convierten al restaurar.
+const COORD_SYSTEM = 2;
+const DIRECCION_OPTIONS = ['derecha', 'izquierda'];
 const COURT_COLOR_LINE = '#9aa4b2';
 const COURT_COLOR_PREVIOUS = '#3d7bff';
 const COURT_COLOR_CURRENT = '#ff8a3d';
+const COURT_ZONE_FILL = 'rgba(154, 164, 178, 0.10)';
+const COURT_ZONE_FILL_ATTACKED = 'rgba(255, 138, 61, 0.22)';
 
 const EVENT_TYPE_LABELS = {
   ataque: 'Ataque',
@@ -94,8 +104,9 @@ function positionFields(required) {
     { key: 'id_posesion', label: 'Posesión nº', kind: 'number', min: 1, step: 1, required },
     { key: 'orden', label: 'Orden en la posesión', kind: 'number', min: 1, step: 1, required },
     { key: 'superioridad', label: 'Superioridad numérica', kind: 'select', options: SUPERIORIDAD_OPTIONS, required: false, allowEmpty: true },
-    { key: 'x', label: 'x (m, 0-40)', kind: 'number', min: 0, max: COURT_LENGTH_M, step: 0.1, required },
-    { key: 'y', label: 'y (m, 0-20)', kind: 'number', min: 0, max: COURT_WIDTH_M, step: 0.1, required }
+    { key: 'direccion_ataque', label: 'Portería atacada', kind: 'select', options: DIRECCION_OPTIONS, required },
+    { key: 'x', label: 'x (m, -20 a 20)', kind: 'number', min: -COURT_HALF_LENGTH_M, max: COURT_HALF_LENGTH_M, step: 0.1, required },
+    { key: 'y', label: 'y (m, -10 a 10)', kind: 'number', min: -COURT_HALF_WIDTH_M, max: COURT_HALF_WIDTH_M, step: 0.1, required }
   ];
 }
 
@@ -270,7 +281,7 @@ const CSV_COLUMNS = [
   'tipo_evento', 'marca_tiempo', 'accion', 'equipo', 'jugador', 'jugador_rival',
   'resultado', 'zona', 'sistema', 'sancion', 'ola', 'tipo_falta', 'zona_cancha', 'causa',
   'portero', 'zona_lanzamiento_relacionada', 'reaccion',
-  'id_posesion', 'orden', 'x', 'y', 'superioridad', 'motivo_anulacion'
+  'id_posesion', 'orden', 'x', 'y', 'superioridad', 'motivo_anulacion', 'direccion_ataque'
 ];
 
 const JSON_GROUP_KEYS = {
@@ -288,7 +299,7 @@ const state = {
   meta: { homeTeam: '', awayTeam: '', matchDate: '' },
   possessionId: 1,   // posesión abierta: los pases y lanzamientos nuevos se asignan a ella
   // Ataque en curso (panel de ataque): puntos {x, y, t, jugador} hasta el cierre.
-  attack: { open: false, equipo: 'local', superioridad: '', points: [] },
+  attack: { open: false, equipo: 'local', superioridad: '', direccion: 'derecha', points: [] },
   videoFileName: '',
   whiteboardDrawings: []
 };
@@ -341,6 +352,7 @@ const attackPanel = document.getElementById('attack-panel');
 const attackPossessionLabel = document.getElementById('attack-possession');
 const attackTeam = document.getElementById('attack-team');
 const attackSuperioridad = document.getElementById('attack-superioridad');
+const attackDireccion = document.getElementById('attack-direccion');
 const attackCanvas = document.getElementById('attack-court-canvas');
 const attackPlayerInput = document.getElementById('attack-player');
 const attackPointsList = document.getElementById('attack-points-list');
@@ -461,11 +473,29 @@ function persistState() {
       events: state.events,
       meta: state.meta,
       possessionId: state.possessionId,
-      attack: state.attack
+      attack: state.attack,
+      coordSystem: COORD_SYSTEM
     }));
   } catch (err) {
     console.warn('No se pudo guardar la sesión en el almacenamiento local:', err);
   }
+}
+
+// Convierte las posiciones guardadas con el origen en la esquina (x 0-40, y 0-20)
+// al origen en el centro. Esas posiciones estaban normalizadas hacia la derecha.
+function migrateCornerToCenter() {
+  const shift = (v, half) => Math.round((Number(v) - half) * 10) / 10;
+  state.events.forEach((ev) => {
+    const f = ev.fields;
+    if (f.x === undefined || f.x === '' || f.y === undefined || f.y === '') return;
+    f.x = shift(f.x, COURT_HALF_LENGTH_M);
+    f.y = shift(f.y, COURT_HALF_WIDTH_M);
+    if (!f.direccion_ataque) f.direccion_ataque = 'derecha';
+  });
+  state.attack.points.forEach((pt) => {
+    pt.x = shift(pt.x, COURT_HALF_LENGTH_M);
+    pt.y = shift(pt.y, COURT_HALF_WIDTH_M);
+  });
 }
 
 function restoreState() {
@@ -484,6 +514,7 @@ function restoreState() {
     if (parsed.attack && Array.isArray(parsed.attack.points)) {
       state.attack = Object.assign(state.attack, parsed.attack);
     }
+    if (parsed.coordSystem !== COORD_SYSTEM) migrateCornerToCenter();
   } catch (err) {
     console.warn('No se pudo restaurar la sesión guardada:', err);
   }
@@ -522,7 +553,8 @@ function newEventDefaults() {
   return {
     id_posesion: state.possessionId,
     orden: nextPossessionOrder(state.possessionId),
-    equipo: last ? last.fields.equipo : undefined
+    equipo: last ? last.fields.equipo : undefined,
+    direccion_ataque: (last && last.fields.direccion_ataque) || state.attack.direccion
   };
 }
 
@@ -770,21 +802,71 @@ function renderAccionSpecificFields(accionKey, existingFields) {
 
 function courtToCanvas(x, y) {
   return {
-    px: COURT_MARGIN_PX + x * COURT_SCALE_PX,
-    py: COURT_MARGIN_PX + (COURT_WIDTH_M - y) * COURT_SCALE_PX
+    px: COURT_MARGIN_PX + (x + COURT_HALF_LENGTH_M) * COURT_SCALE_PX,
+    py: COURT_MARGIN_PX + (COURT_HALF_WIDTH_M - y) * COURT_SCALE_PX
   };
 }
 
 // Convierte un clic sobre el canvas a metros de cancha (recortado a los bordes).
 function canvasEventToCourt(canvas, e) {
   const p = getCanvasPoint(canvas, e);
-  const x = (p.x - COURT_MARGIN_PX) / COURT_SCALE_PX;
-  const y = COURT_WIDTH_M - (p.y - COURT_MARGIN_PX) / COURT_SCALE_PX;
-  const clamp = (v, max) => Math.round(Math.min(max, Math.max(0, v)) * 10) / 10;
-  return { x: clamp(x, COURT_LENGTH_M), y: clamp(y, COURT_WIDTH_M) };
+  const x = (p.x - COURT_MARGIN_PX) / COURT_SCALE_PX - COURT_HALF_LENGTH_M;
+  const y = COURT_HALF_WIDTH_M - (p.y - COURT_MARGIN_PX) / COURT_SCALE_PX;
+  const clamp = (v, limit) => Math.round(Math.min(limit, Math.max(-limit, v)) * 10) / 10 + 0;  // + 0 evita -0
+  return { x: clamp(x, COURT_HALF_LENGTH_M), y: clamp(y, COURT_HALF_WIDTH_M) };
 }
 
-function drawCourtLines(ctx) {
+// Torzone (portería + área de 6 m + línea de 9 m + marca de 7 m) de la portería
+// derecha (x = +20). La izquierda se dibuja con el contexto reflejado.
+function drawGoalZone(ctx, attacked) {
+  const goalTop = courtToCanvas(COURT_HALF_LENGTH_M, COURT_GOAL_HALF_WIDTH_M);
+  const goalBottom = courtToCanvas(COURT_HALF_LENGTH_M, -COURT_GOAL_HALF_WIDTH_M);
+  const r6 = 6 * COURT_SCALE_PX;
+  const r9 = 9 * COURT_SCALE_PX;
+
+  // Área de portería (6 m): relleno y línea continua.
+  ctx.beginPath();
+  ctx.moveTo(goalTop.px, goalTop.py - r6);
+  ctx.arc(goalTop.px, goalTop.py, r6, 1.5 * Math.PI, Math.PI, true);
+  ctx.lineTo(goalBottom.px - r6, goalBottom.py);
+  ctx.arc(goalBottom.px, goalBottom.py, r6, Math.PI, 0.5 * Math.PI, true);
+  ctx.closePath();
+  ctx.fillStyle = attacked ? COURT_ZONE_FILL_ATTACKED : COURT_ZONE_FILL;
+  ctx.fill();
+  ctx.setLineDash([]);
+  ctx.stroke();
+
+  // Línea de 9 m (discontinua), recortada a la cancha.
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(COURT_MARGIN_PX, COURT_MARGIN_PX, COURT_LENGTH_M * COURT_SCALE_PX, COURT_WIDTH_M * COURT_SCALE_PX);
+  ctx.clip();
+  ctx.setLineDash([6, 5]);
+  ctx.beginPath();
+  ctx.arc(goalTop.px, goalTop.py, r9, 1.5 * Math.PI, Math.PI, true);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(goalBottom.px, goalBottom.py, r9, Math.PI, 0.5 * Math.PI, true);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(goalTop.px - r9, goalTop.py);
+  ctx.lineTo(goalBottom.px - r9, goalBottom.py);
+  ctx.stroke();
+  ctx.restore();
+
+  // Portería (3 m, fuera de la cancha) y marca de 7 m.
+  ctx.setLineDash([]);
+  ctx.strokeRect(goalTop.px, goalTop.py, 0.8 * COURT_SCALE_PX, goalBottom.py - goalTop.py);
+  const seven = courtToCanvas(COURT_HALF_LENGTH_M - 7, 0);
+  ctx.beginPath();
+  ctx.moveTo(seven.px, seven.py - COURT_SCALE_PX / 2);
+  ctx.lineTo(seven.px, seven.py + COURT_SCALE_PX / 2);
+  ctx.stroke();
+}
+
+// Cancha completa con las dos zonas de portería y el origen (0, 0) en el centro.
+// `attackedSide` ('derecha' | 'izquierda') resalta la portería que ataca el equipo.
+function drawCourtLines(ctx, attackedSide) {
   const left = COURT_MARGIN_PX;
   const top = COURT_MARGIN_PX;
   const width = COURT_LENGTH_M * COURT_SCALE_PX;
@@ -794,43 +876,32 @@ function drawCourtLines(ctx) {
   ctx.setLineDash([]);
   ctx.strokeRect(left, top, width, height);
 
+  const center = courtToCanvas(0, 0);
   ctx.beginPath();
-  ctx.moveTo(left + width / 2, top);
-  ctx.lineTo(left + width / 2, top + height);
+  ctx.moveTo(center.px, top);
+  ctx.lineTo(center.px, top + height);
   ctx.stroke();
 
-  const goalTop = courtToCanvas(COURT_LENGTH_M, COURT_GOAL_Y1);
-  const goalBottom = courtToCanvas(COURT_LENGTH_M, COURT_GOAL_Y0);
-  ctx.strokeRect(goalTop.px, goalTop.py, 0.8 * COURT_SCALE_PX, goalBottom.py - goalTop.py);
-
-  // Líneas de 6 m (continua) y de 9 m (discontinua): arcos alrededor de los
-  // postes y tramo recto de 3 m frente a la portería. El arco se recorta a la cancha.
+  drawGoalZone(ctx, attackedSide === 'derecha');
   ctx.save();
-  ctx.beginPath();
-  ctx.rect(left, top, width, height);
-  ctx.clip();
-  [[6, []], [9, [6, 5]]].forEach(([radius, dash]) => {
-    const r = radius * COURT_SCALE_PX;
-    ctx.setLineDash(dash);
-    ctx.beginPath();
-    ctx.arc(goalTop.px, goalTop.py, r, Math.PI, 1.5 * Math.PI);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(goalBottom.px, goalBottom.py, r, 0.5 * Math.PI, Math.PI);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(goalTop.px - r, goalTop.py);
-    ctx.lineTo(goalBottom.px - r, goalBottom.py);
-    ctx.stroke();
-  });
+  ctx.translate(center.px, 0);   // reflejo horizontal respecto al centro
+  ctx.scale(-1, 1);
+  ctx.translate(-center.px, 0);
+  drawGoalZone(ctx, attackedSide === 'izquierda');
   ctx.restore();
 
-  const seven = courtToCanvas(COURT_LENGTH_M - 7, 10);
-  ctx.setLineDash([]);
+  // Origen (0, 0).
   ctx.beginPath();
-  ctx.moveTo(seven.px, seven.py - COURT_SCALE_PX / 2);
-  ctx.lineTo(seven.px, seven.py + COURT_SCALE_PX / 2);
+  ctx.moveTo(center.px - 6, center.py);
+  ctx.lineTo(center.px + 6, center.py);
+  ctx.moveTo(center.px, center.py - 6);
+  ctx.lineTo(center.px, center.py + 6);
   ctx.stroke();
+  ctx.fillStyle = COURT_COLOR_LINE;
+  ctx.font = '10px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillText('0, 0', center.px + 5, center.py + 5);
 }
 
 // Flecha entre dos posiciones de la cadena de balón (reutiliza la flecha de la pizarra).
@@ -870,11 +941,12 @@ function attachCourtPicker(container, isNewEvent) {
   const yInput = container.querySelector('#field-y');
   const possessionInput = container.querySelector('#field-id_posesion');
   const orderInput = container.querySelector('#field-orden');
+  const directionInput = container.querySelector('#field-direccion_ataque');
 
   const wrapper = document.createElement('div');
   wrapper.className = 'form-field';
   const hint = document.createElement('label');
-  hint.textContent = 'Posición del balón: clic en la cancha (el equipo ataca hacia la derecha)';
+  hint.textContent = 'Posición del balón: clic en la cancha (origen 0, 0 en el centro; se resalta la portería atacada)';
   const canvas = document.createElement('canvas');
   canvas.className = 'court-canvas';
   canvas.width = COURT_LENGTH_M * COURT_SCALE_PX + 2 * COURT_MARGIN_PX;
@@ -883,12 +955,13 @@ function attachCourtPicker(container, isNewEvent) {
   wrapper.appendChild(canvas);
   container.insertBefore(wrapper, xInput.closest('.form-field'));
   groupFieldsInRow(container, ['id_posesion', 'orden']);
+  groupFieldsInRow(container, ['superioridad', 'direccion_ataque']);
   groupFieldsInRow(container, ['x', 'y']);
 
   function redraw() {
     const ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    drawCourtLines(ctx);
+    drawCourtLines(ctx, directionInput.value);
 
     const previous = getPossessionEvents(Number(possessionInput.value), editingEventId)
       .filter((ev) => ev.fields.x !== undefined && ev.fields.x !== '' && ev.fields.y !== undefined && ev.fields.y !== '');
@@ -914,6 +987,7 @@ function attachCourtPicker(container, isNewEvent) {
   });
 
   [xInput, yInput, orderInput].forEach((input) => input.addEventListener('input', redraw));
+  directionInput.addEventListener('change', redraw);
   possessionInput.addEventListener('input', () => {
     if (isNewEvent) orderInput.value = nextPossessionOrder(Number(possessionInput.value));
     redraw();
@@ -1187,7 +1261,8 @@ function exportJson() {
     metadatos: {
       equipo_local: state.meta.homeTeam || '',
       equipo_visitante: state.meta.awayTeam || '',
-      fecha: state.meta.matchDate || ''
+      fecha: state.meta.matchDate || '',
+      sistema_coordenadas: 'centro'   // origen (0, 0) en el centro; x -20..20, y -10..10
     },
     ataque: [],
     defensa: [],
@@ -1512,7 +1587,7 @@ const ATTACK_TERMINAL_KEYS = [
 // Campos del cierre que el panel rellena solo: equipo, posesión y posición
 // vienen del panel; la zona de cancha de una pérdida se deduce de x.
 const ATTACK_AUTO_FIELDS = new Set([
-  'equipo', 'id_posesion', 'orden', 'superioridad', 'x', 'y', 'zona_cancha'
+  'equipo', 'id_posesion', 'orden', 'superioridad', 'direccion_ataque', 'x', 'y', 'zona_cancha'
 ]);
 const ATTACK_FIELD_PREFIX = 'attack-field-';
 
@@ -1531,7 +1606,7 @@ function renderAttackTerminalFields() {
 function redrawAttackCanvas() {
   const ctx = attackCanvas.getContext('2d');
   ctx.clearRect(0, 0, attackCanvas.width, attackCanvas.height);
-  drawCourtLines(ctx);
+  drawCourtLines(ctx, state.attack.direccion);
   const points = state.attack.points.map((pt) => courtToCanvas(pt.x, pt.y));
   for (let i = 1; i < points.length; i++) {
     drawCourtArrow(ctx, points[i - 1], points[i], COURT_COLOR_PREVIOUS);
@@ -1567,6 +1642,7 @@ function renderAttackPanel() {
   attackPanel.classList.toggle('hidden', !state.attack.open);
   attackTeam.value = state.attack.equipo;
   attackSuperioridad.value = state.attack.superioridad;
+  attackDireccion.value = state.attack.direccion;
   attackPossessionLabel.textContent = state.possessionId;
   renderAttackPoints();
   redrawAttackCanvas();
@@ -1612,7 +1688,7 @@ function discardAttack() {
 }
 
 function saveAttack() {
-  const { points, equipo, superioridad } = state.attack;
+  const { points, equipo, superioridad, direccion } = state.attack;
   if (points.length === 0) {
     showToast('Añade al menos un punto (el último es la posición del cierre)');
     return;
@@ -1631,7 +1707,8 @@ function saveAttack() {
     ? nextFreePossessionId()
     : state.possessionId;
   const chain = (order, point) => ({
-    id_posesion: possessionId, orden: order, superioridad, x: point.x, y: point.y
+    id_posesion: possessionId, orden: order, superioridad, direccion_ataque: direccion,
+    x: point.x, y: point.y
   });
 
   const last = points[points.length - 1];
@@ -1643,7 +1720,9 @@ function saveAttack() {
   }));
   const terminalFields = Object.assign({ accion: ACTION_LABEL_BY_KEY[terminalKey], equipo }, read.fields);
   if (terminalKey === 'perdida_balon_ataque') {
-    terminalFields.zona_cancha = last.x < COURT_LENGTH_M / 2 ? 'cancha propia' : 'cancha contraria';
+    // Hacia la portería atacada, x normalizada > 0 es la cancha contraria.
+    const attackedX = direccion === 'derecha' ? last.x : -last.x;
+    terminalFields.zona_cancha = attackedX < 0 ? 'cancha propia' : 'cancha contraria';
   }
   newEvents.push({
     id: generateId(),
@@ -1655,8 +1734,9 @@ function saveAttack() {
   state.events.push(...newEvents);
   state.possessionId = nextFreePossessionId();
   state.attack.points = [];
-  // Tras un cierre suele atacar el otro equipo; se puede cambiar en el panel.
+  // Tras un cierre suele atacar el otro equipo, y hacia la portería contraria; se puede cambiar.
   state.attack.equipo = EQUIPO_OPTIONS.find((team) => team !== equipo) || equipo;
+  state.attack.direccion = DIRECCION_OPTIONS.find((dir) => dir !== direccion) || direccion;
   persistState();
   renderEventsTable();
   renderPossessionLabel();
@@ -1668,6 +1748,7 @@ function saveAttack() {
 function initAttackPanel() {
   fillSelect(attackTeam, EQUIPO_OPTIONS, false);
   fillSelect(attackSuperioridad, SUPERIORIDAD_OPTIONS, true);
+  fillSelect(attackDireccion, DIRECCION_OPTIONS, false);
   attackCanvas.width = COURT_LENGTH_M * COURT_SCALE_PX + 2 * COURT_MARGIN_PX;
   attackCanvas.height = COURT_WIDTH_M * COURT_SCALE_PX + 2 * COURT_MARGIN_PX;
   attackTerminalSelect.innerHTML = '';
@@ -1680,6 +1761,11 @@ function initAttackPanel() {
   attackSuperioridad.addEventListener('change', () => {
     state.attack.superioridad = attackSuperioridad.value;
     persistState();
+  });
+  attackDireccion.addEventListener('change', () => {
+    state.attack.direccion = attackDireccion.value;
+    persistState();
+    redrawAttackCanvas();
   });
   attackCanvas.addEventListener('click', addAttackPoint);
   btnAttackUndo.addEventListener('click', () => removeAttackPoint(state.attack.points.length - 1));

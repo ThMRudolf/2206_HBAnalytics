@@ -77,8 +77,11 @@ aplican a un evento quedan vacías en esa fila.
    * - ``orden``
      - Orden del evento dentro de la posesión.
    * - ``x``, ``y``
-     - Posición del balón en metros (x de 0 a 40, y de 0 a 20; el
-       equipo ataca hacia x = 40).
+     - Posición del balón en metros, con el origen (0, 0) en el centro de
+       la cancha (x de -20 a 20, y de -10 a 10).
+   * - ``direccion_ataque``
+     - Portería que ataca el equipo: derecha (x = +20) o izquierda
+       (x = -20).
    * - ``superioridad``
      - igualdad / superioridad / inferioridad / portero jugador.
    * - ``motivo_anulacion``
@@ -100,7 +103,8 @@ para cargarse fácilmente con ``pandas`` en Python:
      "metadatos": {
        "equipo_local": "...",
        "equipo_visitante": "...",
-       "fecha": "..."
+       "fecha": "...",
+       "sistema_coordenadas": "centro"
      },
      "ataque": [ { "marca_tiempo": "...", "accion": "...", "...": "..." } ],
      "defensa": [ { "marca_tiempo": "...", "accion": "...", "...": "..." } ],

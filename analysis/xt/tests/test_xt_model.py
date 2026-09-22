@@ -7,7 +7,7 @@ from xt.synthetic import default_true_model, simulate, true_xt
 from xt.xt_model import (GridSpec, action_values, bootstrap_maps, build_actions, fit_xt,
                          player_ranking)
 
-# Rejilla mínima: celda 0 = mitad propia (x < 20), celda 1 = mitad de ataque.
+# Rejilla mínima: celda 0 = mitad propia (x < 0), celda 1 = mitad de ataque (x > 0).
 TWO_CELLS = GridSpec(nx=2, ny=1)
 EXACT = dict(prior_strength=0.0, goal_prior_strength=0.0, t_smoothing=0.0)
 
@@ -21,11 +21,11 @@ def _chain(pid, *steps):
 def _toy_steps(n_loss_chains=0):
     rows = []
     for i in range(5):  # propia -> ataque, lanzamiento con gol
-        rows += _chain(f'g{i}', ('pase', 5, 10, ''), ('lanzamiento', 30, 10, 'gol'))
+        rows += _chain(f'g{i}', ('pase', -15, 0, ''), ('lanzamiento', 10, 0, 'gol'))
     for i in range(5):  # propia -> ataque, lanzamiento fallado
-        rows += _chain(f'f{i}', ('pase', 5, 10, ''), ('lanzamiento', 30, 10, 'fallo'))
+        rows += _chain(f'f{i}', ('pase', -15, 0, ''), ('lanzamiento', 10, 0, 'fallo'))
     for i in range(n_loss_chains):
-        rows += _chain(f'l{i}', ('perdida', 5, 10, ''))
+        rows += _chain(f'l{i}', ('perdida', -15, 0, ''))
     return pd.DataFrame(rows)
 
 
@@ -89,9 +89,9 @@ class ToyModelTest(unittest.TestCase):
 
 class BuildActionsTest(unittest.TestCase):
     def test_move_end_is_next_step_and_unfinished_pass_dropped(self):
-        steps = pd.DataFrame(_chain('a', ('pase', 5, 10, ''), ('pase', 25, 10, ''),
-                                    ('lanzamiento', 35, 10, 'gol'))
-                             + _chain('b', ('pase', 5, 10, '')))  # sin paso siguiente
+        steps = pd.DataFrame(_chain('a', ('pase', -15, 0, ''), ('pase', 5, 0, ''),
+                                    ('lanzamiento', 15, 0, 'gol'))
+                             + _chain('b', ('pase', -15, 0, '')))  # sin paso siguiente
         actions = build_actions(steps, TWO_CELLS)
         self.assertEqual(list(actions['kind']), ['move', 'move', 'shot'])
         self.assertEqual(list(actions['start']), [0, 1, 1])
@@ -100,8 +100,27 @@ class BuildActionsTest(unittest.TestCase):
 
     def test_positions_outside_are_clipped_to_edge_cells(self):
         grid = GridSpec(nx=4, ny=2)
-        self.assertEqual(int(grid.cell_index(40.0, 20.0)), 3 * 2 + 1)
-        self.assertEqual(int(grid.cell_index(0.0, 0.0)), 0)
+        self.assertEqual(int(grid.cell_index(20.0, 10.0)), 3 * 2 + 1)    # esquina superior derecha
+        self.assertEqual(int(grid.cell_index(-20.0, -10.0)), 0)          # esquina inferior izquierda
+        self.assertEqual(int(grid.cell_index(30.0, 15.0)), 3 * 2 + 1)    # fuera: se recorta al borde
+
+    def test_origin_is_court_center(self):
+        grid = GridSpec(nx=4, ny=2)
+        self.assertEqual(int(grid.cell_index(0.1, 0.1)), 2 * 2 + 1)      # justo tras el centro
+        self.assertEqual(int(grid.cell_index(-0.1, -0.1)), 1 * 2 + 0)    # justo antes del centro
+        cx, cy = GridSpec().cell_centers()
+        self.assertAlmostEqual(cx.mean(), 0.0)
+        self.assertAlmostEqual(cy.mean(), 0.0)
+        self.assertEqual((cx.min(), cx.max()), (-18.0, 18.0))            # 10 celdas de 4 m
+        x0, x1, y0, y1 = GridSpec().cell_bounds(0)
+        self.assertEqual((x0, x1, y0, y1), (-20.0, -16.0, -10.0, -6.0))
+
+    def test_mirror_cell_is_point_reflection(self):
+        grid = GridSpec()
+        cx, cy = grid.cell_centers()
+        mirror = grid.mirror_index()
+        np.testing.assert_allclose(cx[mirror], -cx)
+        np.testing.assert_allclose(cy[mirror], -cy)
 
 
 class ValuesTest(unittest.TestCase):
@@ -140,8 +159,8 @@ class RecoveryTest(unittest.TestCase):
         actions = build_actions(simulate(truth, 10000, seed=3))
         model = fit_xt(actions)
         cx, cy = model.grid.cell_centers()
-        near = model.xt[(cx > 28) & (np.abs(cy - 10) < 6) & (model.n_actions > 30)]
-        far = model.xt[(cx < 12) & (model.n_actions > 30)]
+        near = model.xt[(cx > 8) & (np.abs(cy) < 6) & (model.n_actions > 30)]
+        far = model.xt[(cx < -8) & (model.n_actions > 30)]
         self.assertGreater(near.mean(), far.mean() * 1.5)
 
 

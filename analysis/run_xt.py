@@ -56,6 +56,9 @@ def main(argv=None) -> int:
     else:
         steps, report = load_events(args.files)
         print('Carga:', report)
+        if report['legacy_coordinate_files']:
+            print(f"Nota: {report['legacy_coordinate_files']} archivo(s) con el origen antiguo (esquina) "
+                  'se convirtieron al origen en el centro.')
         if steps.empty:
             print('No hay pasos con posición y posesión; nada que calcular.', file=sys.stderr)
             return 1

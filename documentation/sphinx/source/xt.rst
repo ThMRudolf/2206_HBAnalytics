@@ -8,6 +8,23 @@ donde acaba y donde empieza. El modelo está adaptado del artículo de
 Karun Singh (fútbol) y necesita solo eventos con posición, no seguimiento
 de jugadores.
 
+Sistema de coordenadas
+-------------------------
+
+Las posiciones se miden en **metros con el origen (0, 0) en el centro de
+la cancha**:
+
+* ``x`` va de **-20** (portería izquierda) a **+20** (portería derecha).
+* ``y`` va de **-10** (abajo) a **+10** (arriba).
+
+La cancha del panel muestra **las dos zonas de portería** (área de 6 m
+continua, línea de 9 m discontinua, marca de 7 m y portería de 3 m) y el
+origen marcado en el centro. Cada equipo puede atacar cualquiera de las
+dos porterías: la que ataca el ataque en curso se resalta y se guarda en
+el campo ``direccion_ataque`` (*derecha* / *izquierda*). Al analizar, los
+ataques hacia la izquierda se **reflejan** ((x, y) pasa a (-x, -y)), de modo
+que el modelo trata todos los ataques como si fueran hacia la derecha.
+
 Cómo registrar un ataque (cadena de balón)
 ---------------------------------------------
 
@@ -18,8 +35,9 @@ avanzar fotograma a fotograma entre clic y clic, y cada punto guarda el
 tiempo del video en que se hizo.
 
 1. Pulsa **A** (Ataque): aparece el panel *Ataque en curso* debajo del
-   video. Elige el **equipo que ataca** (y, si procede, la
-   superioridad numérica).
+   video. Elige el **equipo que ataca**, la **portería atacada** y, si
+   procede, la superioridad numérica. Tras guardar un ataque, el equipo y
+   la portería pasan a los del rival; en el descanso cámbialos a mano.
 2. Haz clic en la cancha en cada cambio de portador. Opcionalmente, escribe
    antes el *jugador con balón*: se aplica al siguiente punto.
    ``Retroceso`` (o *Quitar último punto*) borra el último punto; la ``×``
@@ -88,9 +106,8 @@ de la cadena con **Editar**. Los campos ``Posesión nº`` y ``Orden en la
 posesión`` permiten reordenar la cadena.
 
 .. important::
-   La cancha se muestra siempre con el equipo que ataca hacia la
-   **derecha** (portería en x = 40). Da igual qué equipo sea o en qué
-   parte se juegue: marca la posición como si atacara hacia la derecha.
+   Marca la posición **real** del balón en la cancha y elige bien la
+   portería atacada: el análisis usa ese dato para normalizar la dirección.
 
 Reglas
 ~~~~~~~~
@@ -135,7 +152,17 @@ Opciones útiles:
 
 Resultados en la carpeta de salida: ``mapa_xt.png``,
 ``xt_por_celda.csv``, ``acciones_con_valor.csv`` y, si hay jugadores,
-``ranking_jugadores.csv/.png``.
+``ranking_jugadores.csv/.png``. Las coordenadas de las celdas y de las
+acciones usan el mismo origen en el centro y ya están normalizadas hacia
+la portería derecha (x = +20).
+
+.. note::
+   Los exportes creados antes del cambio de origen (esquina de la cancha,
+   x de 0 a 40 e y de 0 a 20) se reconocen porque no llevan
+   ``metadatos.sistema_coordenadas = "centro"`` (JSON) ni la columna
+   ``direccion_ataque`` (CSV). ``run_xt.py`` los convierte solo y avisa; se
+   asume que atacaban hacia la derecha. Las sesiones que ya estaban en el
+   navegador se convierten al abrir la aplicación.
 
 Interpretación y límites
 ---------------------------
