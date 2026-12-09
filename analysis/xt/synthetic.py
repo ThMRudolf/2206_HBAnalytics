@@ -32,9 +32,9 @@ class TrueModel:
 def default_true_model(grid: GridSpec = GridSpec()) -> TrueModel:
     """Modelo plausible: lanzamientos a 6-9 m, ~10 % de pérdidas, avance hacia la portería."""
     cx, cy = grid.cell_centers()
-    d = np.hypot(grid.length - cx, grid.width / 2 - cy)
+    d = np.hypot(grid.length / 2 - cx, cy)  # distancia al centro de la portería (+20, 0)
     s = 0.65 * np.exp(-(((d - 8.0) / 5.0) ** 2))
-    s[cx < grid.length / 2] = 0.0
+    s[cx < 0] = 0.0
     g = 0.30 + 0.30 * np.exp(-(((d - 7.0) / 7.0) ** 2))
     l = np.full(grid.n_cells, 0.10)
 
@@ -42,7 +42,7 @@ def default_true_model(grid: GridSpec = GridSpec()) -> TrueModel:
     w = np.exp(-np.abs(dist - 6.0) / 3.0) * np.exp(0.06 * (cx[None, :] - cx[:, None]))
     T = w / w.sum(axis=1, keepdims=True)
 
-    p_start = np.where(cx < grid.length / 2, 1.0, 0.0)
+    p_start = np.where(cx < 0, 1.0, 0.0)
     return TrueModel(grid, s, g, l, T, p_start / p_start.sum())
 
 

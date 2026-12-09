@@ -65,13 +65,18 @@
           <select id="attack-superioridad"></select>
         </div>
         <div class="form-field">
+          <label for="attack-direccion">Portería atacada</label>
+          <select id="attack-direccion"></select>
+        </div>
+        <div class="form-field">
           <label for="attack-player">Jugador con balón (siguiente punto)</label>
           <input type="text" id="attack-player" placeholder="opcional">
         </div>
       </div>
 
       <p class="attack-hint">
-        Haz clic en la cancha en cada cambio de portador (el equipo ataca hacia la derecha).
+        Haz clic en la cancha en cada cambio de portador. El origen (0, 0) está en el
+        centro y la portería que ataca el equipo aparece resaltada.
         El <strong>último punto</strong> es la posición del cierre. Nada se guarda hasta pulsar
         <em>Guardar ataque</em>. <kbd>Retroceso</kbd> quita el último punto.
       </p>

@@ -12,8 +12,10 @@ Adaptación del modelo de fútbol (Singh, https://karun.in/blog/expected-threat.
   estado absorbente con valor 0. 'opponent' resta el xT del rival en la celda
   espejo (el rival empieza su ataque donde se perdió el balón).
 
-Coordenadas: metros, x en [0, 40], y en [0, 20]. El equipo que ataca lo hace
-SIEMPRE hacia x = 40 (la portería está en x = 40, y = 10).
+Coordenadas: metros con el origen (0, 0) en el CENTRO de la cancha; x en
+[-20, 20], y en [-10, 10]. El modelo trabaja con posiciones normalizadas: el
+equipo que ataca lo hace hacia x = +20 (portería en x = +20, y = 0). El cargador
+(load_events) refleja los ataques hacia la portería izquierda.
 """
 
 from __future__ import annotations
@@ -44,21 +46,30 @@ class GridSpec:
     def n_cells(self) -> int:
         return self.nx * self.ny
 
+    @property
+    def x0(self) -> float:
+        return -self.length / 2
+
+    @property
+    def y0(self) -> float:
+        return -self.width / 2
+
     def cell_index(self, x, y) -> np.ndarray:
-        ix = np.clip(np.floor(np.asarray(x, dtype=float) / self.length * self.nx), 0, self.nx - 1)
-        iy = np.clip(np.floor(np.asarray(y, dtype=float) / self.width * self.ny), 0, self.ny - 1)
+        ix = np.clip(np.floor((np.asarray(x, dtype=float) - self.x0) / self.length * self.nx), 0, self.nx - 1)
+        iy = np.clip(np.floor((np.asarray(y, dtype=float) - self.y0) / self.width * self.ny), 0, self.ny - 1)
         return ix.astype(int) * self.ny + iy.astype(int)
 
     def cell_bounds(self, idx: int) -> tuple[float, float, float, float]:
         """(x0, x1, y0, y1) de la celda."""
         ix, iy = divmod(int(idx), self.ny)
         dx, dy = self.length / self.nx, self.width / self.ny
-        return ix * dx, (ix + 1) * dx, iy * dy, (iy + 1) * dy
+        return self.x0 + ix * dx, self.x0 + (ix + 1) * dx, self.y0 + iy * dy, self.y0 + (iy + 1) * dy
 
     def cell_centers(self) -> tuple[np.ndarray, np.ndarray]:
         idx = np.arange(self.n_cells)
         ix, iy = np.divmod(idx, self.ny)
-        return (ix + 0.5) * self.length / self.nx, (iy + 0.5) * self.width / self.ny
+        return (self.x0 + (ix + 0.5) * self.length / self.nx,
+                self.y0 + (iy + 0.5) * self.width / self.ny)
 
     def mirror_index(self) -> np.ndarray:
         """Celda espejo (giro de 180 grados): dónde empieza el rival tras una pérdida."""

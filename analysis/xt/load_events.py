@@ -1,6 +1,14 @@
 """Lectura de los exportes de la herramienta de etiquetado (JSON / CSV).
 
-Convierte los eventos de ataque con posición en "pasos" de posesión:
+Convierte los eventos de ataque con posición en "pasos" de posesión. Las posiciones
+usan el origen (0, 0) en el centro de la cancha (x -20..20, y -10..10) y se
+normalizan: si el equipo ataca la portería izquierda (``direccion_ataque`` =
+izquierda) se reflejan (x, y) -> (-x, -y), de modo que todos los ataques van
+hacia x = +20. Los exportes antiguos (origen en la esquina, x 0-40, y 0-20) se
+reconocen porque el JSON no tiene ``metadatos.sistema_coordenadas = "centro"``
+(o el CSV no tiene la columna ``direccion_ataque``) y se convierten.
+
+Columnas de salida:
 
     partido, id_posesion, orden, tipo, x, y, resultado, equipo, jugador, marca_tiempo
 
@@ -18,7 +26,7 @@ Correspondencia acción -> tipo:
 
 Un lanzamiento bloqueado sigue siendo un lanzamiento (sin gol). Se ignoran el
 lanzamiento de 7 m (balón parado) y las acciones de defensa / portero. Las filas
-sin x, y o id_posesion, o con la posición fuera de la cancha (0-40 m, 0-20 m),
+sin x, y o id_posesion, o con la posición fuera de la cancha (|x| > 20 o |y| > 10),
 se descartan y se cuentan en el informe devuelto.
 """
 
@@ -32,6 +40,8 @@ from pathlib import Path
 import pandas as pd
 
 from .xt_model import LENGTH_M, WIDTH_M
+
+HALF_L, HALF_W = LENGTH_M / 2, WIDTH_M / 2
 
 STEP_COLUMNS = ['partido', 'id_posesion', 'orden', 'tipo', 'x', 'y', 'resultado',
                 'equipo', 'jugador', 'marca_tiempo']
@@ -71,7 +81,9 @@ def _parse_time(text) -> float:
     return int(match.group(1)) * 60 + float(match.group(2)) if match else float('nan')
 
 
-def _rows_to_steps(rows: list[dict], partido: str, report: dict) -> pd.DataFrame:
+def _rows_to_steps(rows: list[dict], partido: str, report: dict, legacy: bool = False) -> pd.DataFrame:
+    if legacy:
+        report['legacy_coordinate_files'] += 1
     steps = []
     for row in rows:
         tipo, resultado = _classify(row)
@@ -89,9 +101,13 @@ def _rows_to_steps(rows: list[dict], partido: str, report: dict) -> pd.DataFrame
         except (KeyError, TypeError, ValueError):
             report['missing_position'] += 1
             continue
-        if not (0 <= x <= LENGTH_M and 0 <= y <= WIDTH_M):
+        if legacy:  # origen en la esquina -> origen en el centro
+            x, y = x - HALF_L, y - HALF_W
+        if not (-HALF_L <= x <= HALF_L and -HALF_W <= y <= HALF_W):
             report['out_of_court'] += 1
             continue
+        if _norm(row.get('direccion_ataque')) == 'izquierda':  # normalizar a ataque hacia +x
+            x, y = -x, -y
         try:
             orden = float(row['orden'])
         except (KeyError, TypeError, ValueError):
@@ -122,20 +138,22 @@ def load_json(path, report: dict | None = None) -> pd.DataFrame:
     path = Path(path)
     report = report if report is not None else _new_report()
     data = json.loads(path.read_text(encoding='utf-8-sig'))
-    return _rows_to_steps(data.get('ataque', []), path.stem, report)
+    legacy = (data.get('metadatos') or {}).get('sistema_coordenadas') != 'centro'
+    return _rows_to_steps(data.get('ataque', []), path.stem, report, legacy)
 
 
 def load_csv(path, report: dict | None = None) -> pd.DataFrame:
     path = Path(path)
     report = report if report is not None else _new_report()
     raw = pd.read_csv(path, encoding='utf-8-sig', dtype=str, keep_default_na=False)
+    legacy = 'direccion_ataque' not in raw.columns
     raw = raw[raw['tipo_evento'].map(_norm) == 'ataque']
-    return _rows_to_steps(raw.to_dict('records'), path.stem, report)
+    return _rows_to_steps(raw.to_dict('records'), path.stem, report, legacy)
 
 
 def _new_report() -> dict:
     return {'kept': 0, 'ignored_action': 0, 'missing_position': 0, 'out_of_court': 0,
-            'ended_without_shot': 0}
+            'ended_without_shot': 0, 'legacy_coordinate_files': 0}
 
 
 def load_events(paths) -> tuple[pd.DataFrame, dict]:
